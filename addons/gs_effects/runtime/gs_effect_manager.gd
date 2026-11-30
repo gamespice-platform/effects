@@ -541,24 +541,19 @@ func stand_up(entity: int, reset_incaps: bool = false) -> void:
 func _within_revive_range(by: int, entity: int) -> GSResult:
 	if _in_revive_range(by, entity):
 		return GSResult.success(null)
-	var d := _revive_distance(by, entity)
-	return GSResult.fail(
-		GSError.CODE_STATE,
-		"Too far to revive (%.1f > %.1f)." % [d, rules.downed_revive_radius]  # perf-lint: allow string_build failure message only
-	)
+	var msg := "Too far to revive (%.1f > %.1f)." % [_revive_distance(by, entity), rules.downed_revive_radius]  # perf-lint: allow string_build failure message only
+	return GSResult.fail(GSError.CODE_STATE, msg)
 
 
 ## Per-tick form of [method _within_revive_range]: no result object, no message.
 func _in_revive_range(by: int, entity: int) -> bool:
-	if rules.downed_revive_radius <= 0.0 or not position_fn.is_valid():
-		return true
-	return _revive_distance(by, entity) <= rules.downed_revive_radius
+	var r := rules.downed_revive_radius
+	return r <= 0.0 or not position_fn.is_valid() or _revive_distance(by, entity) <= r
 
 
 func _revive_distance(by: int, entity: int) -> float:
 	var a: Vector3 = position_fn.call(by)  # perf-lint: allow dynamic_call game-supplied position hook
-	var b: Vector3 = position_fn.call(entity)  # perf-lint: allow dynamic_call game-supplied position hook
-	return a.distance_to(b)
+	return a.distance_to(position_fn.call(entity))  # perf-lint: allow dynamic_call game-supplied position hook
 
 
 # --- Temporary health --------------------------------------------------------
@@ -623,13 +618,9 @@ func _advance_effects(tick: int) -> void:
 
 			var n := float(maxi(inst.stacks, 1))
 			if def.damage_per_tick > 0.0:
-				damaged.emit(  # perf-lint: allow emit_in_loop one event per expired effect or pulse
-					int(entity), def.damage_per_tick * n, def.damage_type, inst.source
-				)
+				damaged.emit(int(entity), def.damage_per_tick * n, def.damage_type, inst.source)  # perf-lint: allow emit_in_loop one per pulse
 			if def.heal_per_tick > 0.0:
-				healed.emit(  # perf-lint: allow emit_in_loop one event per expired effect or pulse
-					int(entity), def.heal_per_tick * n, def.heal_overheals, inst.source
-				)
+				healed.emit(int(entity), def.heal_per_tick * n, def.heal_overheals, inst.source)  # perf-lint: allow emit_in_loop one per pulse
 
 		if dirty:
 			state.recompute()
@@ -645,11 +636,8 @@ func _advance_downed(tick: int) -> void:
 			continue
 
 		if d.state == GSDowned.State.REVIVING:
-			# Re-tested every tick rather than trusted: a reviver who died, walked away
-			# or went down themselves must stop reviving, and a game that only calls
-			# cancel_revive() from its death handler has one path to get wrong.
-			# Walked backwards so leave_revive() erasing the current helper is safe
-			# without a per-tick copy of the list.
+			# Re-tested every tick, not trusted: a reviver who died, walked away or went down must stop, and a game
+			# that only cancels from its death handler has one path to get wrong. Backwards: leave_revive() erases.
 			var hi := d.helpers.size() - 1
 			while hi >= 0:
 				var helper := d.helpers[hi]
@@ -661,13 +649,11 @@ func _advance_downed(tick: int) -> void:
 			if (not still or reviver_down) and not d.helpers.is_empty():
 				# The reviver went, somebody else is still holding: they carry on.
 				leave_revive(int(entity), d.reviver)
-				still = true
-				reviver_down = false
+				still = true; reviver_down = false
 			if not still or reviver_down:
 				cancel_revive(int(entity), &"interrupted" if reviver_down else &"moved")
 			else:
-				var rate := float(d.revivers) if rules.downed_revive_scales else 1.0
-				d.progress += rate
+				d.progress += float(d.revivers) if rules.downed_revive_scales else 1.0
 				if d.progress >= float(rules.downed_revive_ticks):
 					var by := d.reviver
 					d.state = GSDowned.State.UP
