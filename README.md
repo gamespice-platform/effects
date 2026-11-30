@@ -1,4 +1,4 @@
-[![Effects - GameSpice addon](docs/banner.png)](https://moddingcommunity.com/a/49-gs-effects)
+[![Effects - GameSpice addon](https://raw.githubusercontent.com/gamespice-platform/effects/main/docs/banner.png)](https://moddingcommunity.com/a/49-gs-effects)
 
 Status effects, temporary health and going down instead of dying, for Godot 4.7+. Burning, crits, invulnerability, slows, stuns and marks are one data document with different numbers, so a new effect is data and not a new class. Part of the [GameSpice](https://github.com/gamespice-platform) family. It needs only [GameSpice Core](https://github.com/gamespice-platform/core).
 
