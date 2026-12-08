@@ -8,12 +8,31 @@ The addon never changes a health value. A burning entity makes the manager emit 
 
 It has two related systems: temporary health that decays (overheal, pills), and being downed at zero health so a teammate can pick you up.
 
-## Install
+## Install / Getting started
 
 1. Copy `addons/gs_effects/` and `addons/gs_core/` into your project.
 2. Enable gs-effects in *Project > Project Settings > Plugins*.
 
+```bash
+git clone https://github.com/gamespice-platform/effects
+cp -r effects/addons/gs_effects your-project/addons/   # then enable the plugin
+```
+
 [GameSpice Bootstrap](https://github.com/gamespice-platform/bootstrap) clones every project and links the addons for you.
+
+## What it does
+
+| Class | What it does |
+| --- | --- |
+| `GSDowned` | One entity, down rather than dead, and how they get back up. |
+| `GSEffectDef` | A status effect as a document: burning, healed, invulnerable, slowed, marked. |
+| `GSEffectInstance` | One application of one effect to one entity. |
+| `GSEffectManager` | Status effects, incapacitation and temporary health, for every entity in a game. |
+| `GSEffectRules` | Every policy about effects in general, and the whole of the downed/revive half. |
+| `GSEffectState` | Everything affecting one entity, and what it adds up to. |
+| `GSHazardPool` | Ground hazards the server simulates and announces once: puddles of acid, goo or oil that hurt whoever stands in them. |
+| `GSHazardProfile` | What one kind of ground hazard (acid, goo, oil) does: the document a [GSHazardPool] reads. |
+| `GSStackScale` | Pure arithmetic for values that move with a stack count (a debuff, a Hard Box, a heat level). |
 
 ## Quick start
 
@@ -136,6 +155,11 @@ These games vendor it:
 - [Zombie Zone](https://zeesgames.com/zombie-zone)
 
 The whole collection is at [zeesgames.com](https://zeesgames.com).
+
+## Documentation
+
+- [`docs/design.md`](docs/design.md): GameSpice Effects design.
+- [`docs/history.md`](docs/history.md): GameSpice Effects history.
 
 ## Status
 
