@@ -60,6 +60,9 @@ signal revived(entity: int, by: int, health: float)
 ## They bled out, or were down for the last time.
 signal died(entity: int, reason: StringName)
 
+## The aggregate scales of [param entity] were worked out again: read them now rather than every tick.
+signal scales_changed(entity: int)
+
 ## Temporary health above the maximum decayed. The game subtracts it.
 signal temp_decayed(entity: int, amount: float)
 
@@ -86,6 +89,10 @@ var _downed: Dictionary = {}
 var _temp: Dictionary = {}
 var _temp_at: Dictionary = {}
 var _tick: int = 0
+
+const _NEVER := 0x7fffffffffffffff
+## The first tick any instance expires or pulses on, at the latest: [method advance] walks nothing before it.
+var _next_due: int = _NEVER
 
 
 func _init() -> void:
@@ -178,34 +185,14 @@ func apply(id: StringName, entity: int, source: int = 0) -> GSResult:
 
 	var existing := state.find(id, source if def.per_source else -1)
 	if existing != null:
-		match def.stacking:
-			GSEffectDef.Stacking.IGNORE:
-				return GSResult.fail(
-					GSError.CODE_STATE,
-					"'%s' is already on entity %d and does not reapply." % [id, entity]
-				)
-			GSEffectDef.Stacking.REFRESH:
-				existing.refresh(_tick)
-				applied.emit(entity, id, source, existing.stacks)
-				return GSResult.success(existing)
-			GSEffectDef.Stacking.EXTEND:
-				existing.extend(_tick)
-				applied.emit(entity, id, source, existing.stacks)
-				return GSResult.success(existing)
-			GSEffectDef.Stacking.STACK:
-				if not rules.allow_stacking:
-					existing.refresh(_tick)
-					applied.emit(entity, id, source, existing.stacks)
-					return GSResult.success(existing)
-				if existing.stacks >= def.max_stacks:
-					existing.refresh(_tick)
-					applied.emit(entity, id, source, existing.stacks)
-					return GSResult.success(existing)
-				existing.stacks += 1
-				existing.refresh(_tick)
-				state.recompute()
-				applied.emit(entity, id, source, existing.stacks)
-				return GSResult.success(existing)
+		if def.stacking == GSEffectDef.Stacking.IGNORE:
+			return GSResult.fail(
+				GSError.CODE_STATE,
+				"'%s' is already on entity %d and does not reapply." % [id, entity]
+			)
+		_reapply(state, existing, def)
+		applied.emit(entity, id, source, existing.stacks)
+		return GSResult.success(existing)
 
 	if rules.max_per_entity > 0 and state.count() >= rules.max_per_entity:
 		return GSResult.fail(
@@ -218,7 +205,8 @@ func apply(id: StringName, entity: int, source: int = 0) -> GSResult:
 
 	var inst := GSEffectInstance.make(def, _tick, source)
 	state.instances.append(inst)
-	state.recompute()
+	_note_due(inst)
+	_recompute(state)
 	applied.emit(entity, id, source, inst.stacks)
 	return GSResult.success(inst)
 
@@ -244,7 +232,7 @@ func remove(id: StringName, entity: int, source: int = -1) -> GSResult:
 			GSError.CODE_STATE, "Entity %d does not have '%s'." % [entity, id]
 		)
 
-	state.recompute()
+	_recompute(state)
 	removed.emit(entity, id, &"removed")
 	return GSResult.success(taken)
 
@@ -268,7 +256,7 @@ func _remove_tagged(state: GSEffectState, tag: String, reason: StringName) -> in
 		taken += 1
 		removed.emit(state.entity, id, reason)  # perf-lint: allow emit_in_loop one event per removed effect
 	if taken > 0:
-		state.recompute()
+		_recompute(state)
 	return taken
 
 
@@ -288,10 +276,38 @@ func has(entity: int, id: StringName) -> bool:
 
 ## Forget an entity entirely. What a game calls on disconnect.
 func forget(entity: int) -> void:
-	_states.erase(entity)
+	var had := _states.erase(entity)
 	_downed.erase(entity)
 	_temp.erase(entity)
 	_temp_at.erase(entity)
+	if had:
+		scales_changed.emit(entity)
+
+
+## [param def] again on an entity that carries it: longer, fresh, or one stack more.
+func _reapply(state: GSEffectState, inst: GSEffectInstance, def: GSEffectDef) -> void:
+	var grows := def.stacking == GSEffectDef.Stacking.STACK and rules.allow_stacking and inst.stacks < def.max_stacks
+	if def.stacking == GSEffectDef.Stacking.EXTEND:
+		inst.extend(_tick)
+	else:
+		inst.refresh(_tick)
+	_note_due(inst)
+	if grows:
+		inst.stacks += 1
+		_recompute(state)
+
+
+func _recompute(state: GSEffectState) -> void:
+	state.recompute()
+	scales_changed.emit(state.entity)
+
+
+## Keeps [member _next_due] at or before the tick [param inst] next expires or pulses on.
+func _note_due(inst: GSEffectInstance) -> void:
+	if inst.expires_at >= 0:
+		_next_due = mini(_next_due, inst.expires_at)
+	if inst.def != null and inst.def.is_periodic():
+		_next_due = mini(_next_due, inst.next_periodic)
 
 
 # --- The aggregate, for a game to ask -------------------------------------
@@ -594,6 +610,10 @@ func advance(tick: int) -> void:
 
 
 func _advance_effects(tick: int) -> void:
+	if tick < _next_due:
+		return
+	# Noted again by every instance this pass leaves, and by whatever a handler below applies.
+	_next_due = _NEVER
 	for entity: Variant in _states.keys():
 		var state: GSEffectState = _states[entity]
 		if state.is_empty():
@@ -611,10 +631,13 @@ func _advance_effects(tick: int) -> void:
 
 			var def := inst.def
 			if def == null or not def.is_periodic():
+				_note_due(inst)
 				continue
 			if tick < inst.next_periodic:
+				_note_due(inst)
 				continue
 			inst.next_periodic = tick + maxi(def.tick_interval, 1)
+			_note_due(inst)
 
 			var n := float(maxi(inst.stacks, 1))
 			if def.damage_per_tick > 0.0:
@@ -623,7 +646,7 @@ func _advance_effects(tick: int) -> void:
 				healed.emit(int(entity), def.heal_per_tick * n, def.heal_overheals, inst.source)  # perf-lint: allow emit_in_loop one per pulse
 
 		if dirty:
-			state.recompute()
+			_recompute(state)
 
 
 func _advance_downed(tick: int) -> void:
@@ -705,7 +728,7 @@ func on_death(entity: int) -> void:
 			var id := inst.id()
 			state.instances.remove_at(i)
 			removed.emit(entity, id, &"died")
-		state.recompute()
+		_recompute(state)
 	clear_temp(entity)
 
 	# Created on demand, like every other accessor here. Reading the dictionary
@@ -731,7 +754,7 @@ func on_round_reset() -> void:
 			var id := inst.id()
 			state.instances.remove_at(i)
 			removed.emit(int(entity), id, &"round")
-		state.recompute()
+		_recompute(state)
 	for entity: Variant in _downed.keys():
 		var d: GSDowned = _downed[entity]
 		d.state = GSDowned.State.UP
@@ -769,28 +792,10 @@ func apply_wire(w: Dictionary) -> void:
 		return
 
 	var state := state_of(entity)
-	state.instances.clear()
-	for row: Variant in (w.get("fx", []) as Array):
-		var entry := row as Dictionary
-		var def: GSEffectDef = _defs.get(StringName(str(entry.get("i", ""))), null)
-		if def == null:
-			# An effect the client does not have a definition for. Skipping it is right
-			# and saying so is why this is a warning: the alternative is a HUD quietly
-			# missing an icon on a build that is one addon out of date.
-			GSLog.warn(
-				"effects",
-				"No definition for effect '%s' sent for entity %d."
-					% [str(entry.get("i", "")), entity]
-			)
-			continue
-		var inst := GSEffectInstance.new()
-		inst.def = def
-		inst.source = int(entry.get("s", 0))
-		inst.expires_at = int(entry.get("e", -1))
-		inst.stacks = int(entry.get("n", 1))
-		inst.applied_at = int(entry.get("a", 0))
-		state.instances.append(inst)
-	state.recompute()
+	state.apply_wire(w.get("fx", []) as Array, _defs)
+	for inst in state.instances:
+		_note_due(inst)
+	_recompute(state)
 
 	var packed: Dictionary = w.get("dn", {})
 	if not packed.is_empty():
@@ -832,11 +837,5 @@ func describe_lines() -> PackedStringArray:
 		var d: GSDowned = _downed[entity]
 		if d.state == GSDowned.State.UP:
 			continue
-		out.append(
-			"  entity %d %s %.0f/%.0f incaps=%d"
-				% [
-					int(entity), GSDowned.State.keys()[d.state],
-					d.health, rules.downed_health, d.incaps,
-				]
-		)
+		out.append(d.describe_line(int(entity), rules.downed_health))
 	return out

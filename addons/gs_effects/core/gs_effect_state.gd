@@ -181,6 +181,25 @@ func to_wire() -> Array:
 	return out
 
 
+## Takes the rows of [method to_wire], each on its definition in [param defs]. The caller recomputes.
+func apply_wire(rows: Array, defs: Dictionary) -> void:  # perf-lint: allow untyped_array rows as they came off the wire
+	instances.clear()
+	for row: Variant in rows:
+		var entry := row as Dictionary
+		var def: GSEffectDef = defs.get(StringName(str(entry.get("i", ""))), null)
+		if def == null:
+			# Skipped aloud: the alternative is a HUD quietly missing an icon on a build one addon out of date.
+			GSLog.warn("effects", "No definition for effect '%s' sent for entity %d." % [str(entry.get("i", "")), entity])
+			continue
+		var inst := GSEffectInstance.new()
+		inst.def = def
+		inst.source = int(entry.get("s", 0))
+		inst.expires_at = int(entry.get("e", -1))
+		inst.stacks = int(entry.get("n", 1))
+		inst.applied_at = int(entry.get("a", 0))
+		instances.append(inst)
+
+
 func describe() -> Dictionary:
 	return {
 		"entity": entity,

@@ -373,6 +373,40 @@ func _test_hazard_pool() -> void:
 	_check(screen.stacking == GSEffectDef.Stacking.STACK and screen.max_stacks == 3 and "screen_impair" in screen.tags, "screen_impair is a stacking tagged status")
 
 
+# Nothing is walked before the first tick something is due
+
+func _test_due_tick() -> void:
+	_section("a tick with nothing due walks nothing")
+
+	var m := _manager()
+	var burn := GSEffectDef.burning(&"burn", 3.0, 100)
+	burn.tick_interval = 10
+	burn.per_source = true
+	var _r := m.setup([burn, GSEffectDef.speed(&"slow", 0.5, 25)])
+	var pulses: Array[int] = []
+	var ended: Array[int] = []
+	var changed: Array[int] = []
+	m.damaged.connect(func(_e: int, _a: float, _t: StringName, _s: int) -> void: pulses.append(m._tick))
+	m.removed.connect(func(_e: int, _i: StringName, _why: StringName) -> void: ended.append(m._tick))
+	m.scales_changed.connect(func(e: int) -> void: changed.append(e))
+
+	_check(m._next_due == GSEffectManager._NEVER, "with no effect no tick is due")
+	m.advance(0)
+	_r = m.apply(&"burn", 1)
+	_check(m._next_due == 10 and changed == [1], "a burn is due at its first pulse and says its scales changed")
+	m.advance(5)
+	_r = m.apply(&"slow", 2)
+	for t in range(6, 41):
+		m.advance(t)
+	_check(pulses == [10, 20, 30, 40], "the pulses keep their ticks beside another entity's effect (%s)" % str(pulses))
+	_check(ended == [30] and is_equal_approx(m.move_speed_scale(2), 1.0), "the slow ends on its own tick (%s)" % str(ended))
+	_check(changed == [1, 2, 2], "scales_changed on an apply and an expiry, not on a pulse (%s)" % str(changed))
+	for t in range(41, 121):
+		m.advance(t)
+	_check(ended == [30, 100] and m._next_due == GSEffectManager._NEVER, "with the last effect gone no tick is due")
+	m.free()
+
+
 # Harness
 
 func _section(title: String) -> void:

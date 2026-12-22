@@ -124,3 +124,8 @@ func apply_wire(w: Dictionary) -> void:
 
 func _to_string() -> String:
 	return "GSDowned(%d %s %.0f)" % [entity, State.keys()[state], health]
+
+
+## The console's line on them.
+func describe_line(id: int, full_health: float) -> String:
+	return "  entity %d %s %.0f/%.0f incaps=%d" % [id, State.keys()[state], health, full_health, incaps]

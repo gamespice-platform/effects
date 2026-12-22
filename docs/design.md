@@ -22,6 +22,8 @@ The same seam in the other direction: this addon does not know when an entity di
 
 `GSEffectState.recompute()` runs when an effect is applied, removed or expires: not per tick and never per query. The obvious optimisation is a cache with a validity window, and this family already paid for that one: GameSpice Net's `GSNetInterest.relevant_for` cached per peer, an entity spawned since was in nobody's cached set, and on a host ticking faster than the wall clock the cache never expired and the entity was never sent once. A cached answer that misses what changed looks exactly like a wrong answer, and you look for it in the producer.
 
+`advance` follows the same rule: every change that can bring an expiry or a pulse forward lowers `_next_due`, and a tick before it walks nothing. A value that is too early costs one extra walk; a code path that sets `expires_at` or `next_periodic` must call `_note_due`. A game that writes a scale into something else (a movement speed) listens to `scales_changed` instead of asking every tick.
+
 ## Modifiers multiply, and stacks multiply too
 
 Two 0.5 slows are 0.25, not 0. An additive scheme reaches zero at two entries and the third is a movement bug with no visible cause. This is the property that makes the effect table safe for a game to extend without re-deriving the whole thing.
