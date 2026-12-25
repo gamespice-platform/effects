@@ -226,3 +226,18 @@ func describe_lines() -> PackedStringArray:
 				% [inst.id(), inst.stacks, inst.source, inst.expires_at]
 		)
 	return out
+
+
+## Every entity's lines, indented, in id order. Entities with nothing on them are skipped.
+static func describe_lines_of(states: Dictionary[int, GSEffectState]) -> PackedStringArray:
+	var out := PackedStringArray()
+	var ids: Array[int] = []
+	ids.assign(states.keys())
+	ids.sort()
+	for entity in ids:
+		var state: GSEffectState = states[entity]
+		if state.is_empty():
+			continue
+		for line in state.describe_lines():
+			out.append("  " + line)
+	return out

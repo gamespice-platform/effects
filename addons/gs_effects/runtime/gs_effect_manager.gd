@@ -84,8 +84,8 @@ var position_fn: Callable = Callable()
 var allies_fn: Callable = Callable()
 
 var _defs: Dictionary = {}
-var _states: Dictionary = {}
-var _downed: Dictionary = {}
+var _states: Dictionary[int, GSEffectState] = {}
+var _downed: Dictionary[int, GSDowned] = {}
 var _temp: Dictionary = {}
 var _temp_at: Dictionary = {}
 var _tick: int = 0
@@ -280,6 +280,7 @@ func forget(entity: int) -> void:
 	_downed.erase(entity)
 	_temp.erase(entity)
 	_temp_at.erase(entity)
+	_drop_reviver(entity)
 	if had:
 		scales_changed.emit(entity)
 
@@ -446,6 +447,7 @@ func _kill(d: GSDowned, reason: StringName) -> GSResult:
 	d.health = 0.0
 	d.clear_revivers()
 	d.progress = 0.0
+	_drop_reviver(d.entity)
 	died.emit(d.entity, reason)
 	return GSResult.success(&"dead")
 
@@ -522,6 +524,12 @@ func cancel_revive(entity: int, reason: StringName = &"cancelled") -> void:
 	# players can chip at from cover, which removes the whole reason it is a decision.
 	d.progress = 0.0
 	revive_stopped.emit(entity, reason)
+
+
+## Somebody died or left: they are no longer picking anybody up.
+func _drop_reviver(by: int) -> void:
+	for entity: Variant in _downed.keys():
+		leave_revive(int(entity), by, &"interrupted")
 
 
 ## Bring somebody back from dead. A defibrillator, a respawn closet, an admin.
@@ -615,12 +623,16 @@ func _advance_effects(tick: int) -> void:
 	# Noted again by every instance this pass leaves, and by whatever a handler below applies.
 	_next_due = _NEVER
 	for entity: Variant in _states.keys():
-		var state: GSEffectState = _states[entity]
-		if state.is_empty():
+		# A handler below may forget() an entity this pass has not reached.
+		var state: GSEffectState = _states.get(entity, null)
+		if state == null or state.is_empty():
 			continue
 
 		var dirty := false
 		for i in range(state.instances.size() - 1, -1, -1):
+			# A handler may have taken some off (on_death from a lethal pulse).
+			if i >= state.instances.size():
+				continue
 			var inst := state.instances[i]
 			if inst.is_expired(tick):
 				var id := inst.id()
@@ -654,8 +666,8 @@ func _advance_downed(tick: int) -> void:
 		return
 
 	for entity: Variant in _downed.keys():
-		var d: GSDowned = _downed[entity]
-		if not d.is_down():
+		var d: GSDowned = _downed.get(entity, null)
+		if d == null or not d.is_down():
 			continue
 
 		if d.state == GSDowned.State.REVIVING:
@@ -705,7 +717,7 @@ func _advance_temp(tick: int) -> void:
 	if rules.temp_decay_per_tick <= 0.0:
 		return
 	for entity: Variant in _temp.keys():
-		var have := float(_temp[entity])
+		var have := float(_temp.get(entity, 0.0))
 		if have <= 0.0:
 			continue
 		if tick - int(_temp_at.get(entity, 0)) < rules.temp_grace_ticks:
@@ -730,6 +742,7 @@ func on_death(entity: int) -> void:
 			removed.emit(entity, id, &"died")
 		_recompute(state)
 	clear_temp(entity)
+	_drop_reviver(entity)
 
 	# Created on demand, like every other accessor here. Reading the dictionary
 	# directly meant an entity that had never been down was never recorded as dead —
@@ -823,19 +836,6 @@ func describe_lines() -> PackedStringArray:
 				_tick, _defs.size(), _states.size(),
 			]
 	)
-	var ids: Array = _states.keys()
-	ids.sort()
-	for entity: Variant in ids:
-		var state: GSEffectState = _states[entity]
-		if state.is_empty():
-			continue
-		for line in state.describe_lines():
-			out.append("  " + line)
-	var down_ids: Array = _downed.keys()
-	down_ids.sort()
-	for entity: Variant in down_ids:
-		var d: GSDowned = _downed[entity]
-		if d.state == GSDowned.State.UP:
-			continue
-		out.append(d.describe_line(int(entity), rules.downed_health))
+	out.append_array(GSEffectState.describe_lines_of(_states))
+	out.append_array(GSDowned.describe_lines_of(_downed, rules.downed_health))
 	return out

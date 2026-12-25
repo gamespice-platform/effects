@@ -129,3 +129,16 @@ func _to_string() -> String:
 ## The console's line on them.
 func describe_line(id: int, full_health: float) -> String:
 	return "  entity %d %s %.0f/%.0f incaps=%d" % [id, State.keys()[state], health, full_health, incaps]
+
+
+## A line for everybody who is not up, in id order.
+static func describe_lines_of(downed: Dictionary[int, GSDowned], full_health: float) -> PackedStringArray:
+	var out := PackedStringArray()
+	var ids: Array[int] = []
+	ids.assign(downed.keys())
+	ids.sort()
+	for entity in ids:
+		var d: GSDowned = downed[entity]
+		if d.state != State.UP:
+			out.append(d.describe_line(entity, full_health))
+	return out

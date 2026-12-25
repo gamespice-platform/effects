@@ -98,6 +98,9 @@ func tick(now: float, delta: float) -> void:
 	slow_now.clear()
 
 	for id: int in areas.keys():
+		# A handler (a death ending the round) may have removed it since the keys were taken.
+		if not areas.has(id):
+			continue
 		var a: Dictionary = areas[id]
 
 		if float(a["until"]) <= now:

@@ -16,6 +16,55 @@ func _manager(downed: bool = false) -> GSEffectManager:
 	return m
 
 
+# Handlers that change the books mid-tick, and revivers who leave
+
+func _test_reentrancy() -> void:
+	_section("handlers and leavers")
+
+	var m := _manager(true)
+	var a := GSEffectDef.burning(&"burn_a", 1.0, 10 * RATE)
+	var b := GSEffectDef.burning(&"burn_b", 1.0, 10 * RATE)
+	var _a := m.define(a)
+	var _b := m.define(b)
+	var _x := m.apply(&"burn_a", 1)
+	var _y := m.apply(&"burn_b", 1)
+	var _z := m.apply(&"burn_a", 2)
+	var hits: Array[int] = []
+	m.damaged.connect(func(e: int, _amount: float, _type: StringName, _src: int) -> void:
+		hits.append(e)
+		if e == 1:
+			m.on_death(1)
+			m.forget(2))
+	for t in range(1, 3 * RATE):
+		m.advance(t)
+	_check(hits == [1], "a lethal pulse that clears and forgets stops there (%s)" % str(hits))
+
+	for how: String in ["forget", "on_death"]:
+		var r := _manager(true)
+		var _d := r.report_zero_health(1)
+		var _r := r.begin_revive(1, 2)
+		r.call(how, 2)
+		for t in range(1, r.rules.downed_revive_ticks + 2):
+			r.advance(t)
+		_check(r.is_down(1), "%s of the reviver stops the revive" % how)
+		r.queue_free()
+
+	var pool := GSHazardPool.new()
+	var p := GSHazardProfile.new()
+	p.tick_interval = 0.0
+	var _p1 := pool.add(p, Vector3.ZERO, 0.0)
+	var _p2 := pool.add(p, Vector3.ZERO, 0.0)
+	var paid: Array[float] = []
+	pool.occupants = func(_at: Vector3, _radius: float, _reach: float) -> Array: return [7]
+	pool.damage_sink = func(_v: Variant, amount: float, _o: int, _k: StringName) -> void:
+		paid.append(amount)
+		pool.clear()
+	pool.tick(0.1, 0.1)
+	_check(paid.size() == 1 and pool.count() == 0, "a sink that clears the pool ends the tick cleanly")
+
+	m.queue_free()
+
+
 # Downed
 
 func _test_downed() -> void:

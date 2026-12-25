@@ -12,8 +12,8 @@ extends "selftest/effects_checks_late.gd"
 ## godot --headless --path . res://examples/effects_selftest.tscn
 ## [/codeblock]
 
-const SECTIONS := 15
-const CHECKS := 156
+const SECTIONS := 16
+const CHECKS := 160
 
 
 func _ready() -> void:
@@ -33,6 +33,7 @@ func _run() -> void:
 	_test_aggregate()
 	_test_immunity_and_cures()
 	_test_limits()
+	_test_reentrancy()
 	_test_downed()
 	_test_revive()
 	_test_temp_health()
