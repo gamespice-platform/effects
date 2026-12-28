@@ -39,10 +39,12 @@ signal applied(entity: int, id: StringName, source: int, stacks: int)
 signal removed(entity: int, id: StringName, reason: StringName)
 
 ## A periodic effect wants to hurt somebody. The game applies it.
+@warning_ignore("unused_signal")
 signal damaged(entity: int, amount: float, type: StringName, source: int)
 
 ## A periodic effect wants to heal somebody. [param overheal] says whether it may go
 ## above the normal maximum.
+@warning_ignore("unused_signal")
 signal healed(entity: int, amount: float, overheal: bool, source: int)
 
 ## An entity went down rather than dying.
@@ -64,6 +66,7 @@ signal died(entity: int, reason: StringName)
 signal scales_changed(entity: int)
 
 ## Temporary health above the maximum decayed. The game subtracts it.
+@warning_ignore("unused_signal")
 signal temp_decayed(entity: int, amount: float)
 
 @export var rules: GSEffectRules = null
@@ -93,8 +96,7 @@ var _tick: int = 0
 const _NEVER := 0x7fffffffffffffff
 ## The first tick any instance expires or pulses on, at the latest: [method advance] walks nothing before it.
 var _next_due: int = _NEVER
-# GSSimEffects, made on the first tick with something to do.
-var _native: Object = null
+var _native: Object = GSEffectsNative.make(&"GSSimEffects")
 
 
 func _init() -> void:
@@ -607,111 +609,13 @@ func clear_temp(entity: int) -> void:
 
 # --- The tick ----------------------------------------------------------------
 
-## One tick. The only thing that expires an effect or moves a revive.
+## One tick. The only thing that expires an effect or moves a revive. What is due is GameSpice Sim's answer and its
+## walk: it emits this node's signals and calls its revive methods.
+# native-twin: GSSimEffects.advance
 func advance(tick: int) -> void:
 	_tick = tick
-	if not authoritative:
-		return
-
-	_advance_effects(tick)
-	_advance_downed()
-	_advance_temp(tick)
-
-
-## Which effects are due is gs-sim's answer; what one does is told here, because a handler may take others off.
-func _advance_effects(tick: int) -> void:
-	if tick < _next_due:
-		return
-	var sim := _sim()
-	if sim == null:
-		return
-	var due: Array = sim.due(_states, tick)  # perf-lint: allow dynamic_call (gs-sim is asked by name; only on a due tick)
-	# Before the events: whatever a handler applies lowers it again.
-	_next_due = due[0]
-	var dirty: GSEffectState = null
-	for i in range(1, due.size(), 4):
-		var entity: int = due[i]
-		var state: GSEffectState = due[i + 1]
-		var inst: GSEffectInstance = due[i + 2]
-		if dirty != null and dirty != state:
-			_recompute(dirty)
-			dirty = null
-		# A handler may have taken it off (on_death from a lethal pulse) or forgotten the entity.
-		var at := state.instances.find(inst)
-		if at < 0 or _states.get(entity, null) != state:
-			continue
-		if due[i + 3]:
-			state.instances.remove_at(at)
-			dirty = state
-			removed.emit(entity, inst.id(), &"expired")  # perf-lint: allow emit_in_loop one event per expired effect
-		else:
-			_pulse(entity, inst)
-	if dirty != null:
-		_recompute(dirty)
-
-
-func _pulse(entity: int, inst: GSEffectInstance) -> void:
-	var def := inst.def
-	var n := float(maxi(inst.stacks, 1))
-	if def.damage_per_tick > 0.0:
-		damaged.emit(entity, def.damage_per_tick * n, def.damage_type, inst.source)
-	if def.heal_per_tick > 0.0:
-		healed.emit(entity, def.heal_per_tick * n, def.heal_overheals, inst.source)
-
-
-## Reach, progress and bleeding are gs-sim's; a change of who is reviving, a finished revive and a death are told here.
-func _advance_downed() -> void:
-	if not rules.downed_enabled or _downed.is_empty():
-		return
-	var sim := _sim()
-	if sim == null:
-		return
-	var said: PackedInt64Array = sim.downed(_downed, rules, position_fn)  # perf-lint: allow dynamic_call (gs-sim is asked by name; one call a tick)
-	for i in range(0, said.size(), 3):
-		_settle_downed(said[i], said[i + 1], said[i + 2])
-
-
-func _settle_downed(entity: int, event: int, by: int) -> void:
-	var d: GSDowned = _downed.get(entity, null)
-	# A handler of an earlier event may have forgotten them or stood them up.
-	if d == null or not d.is_down():
-		return
-	match event:
-		GSEffectsNative.LEAVE:
-			leave_revive(entity, by)
-		GSEffectsNative.MOVED:
-			cancel_revive(entity, &"moved")
-		GSEffectsNative.INTERRUPTED:
-			cancel_revive(entity, &"interrupted")
-		GSEffectsNative.REVIVED:
-			var reviver := d.reviver
-			d.state = GSDowned.State.UP
-			d.progress = 0.0
-			d.clear_revivers()
-			d.health = 0.0
-			revived.emit(entity, reviver, rules.downed_revive_health)
-		GSEffectsNative.DEAD:
-			if d.health <= 0.0:
-				var _res := _kill(d, &"bled_out")
-
-
-func _advance_temp(tick: int) -> void:
-	if rules.temp_decay_per_tick <= 0.0 or _temp.is_empty():
-		return
-	var sim := _sim()
-	if sim == null:
-		return
-	var took: Dictionary = sim.temp(_temp, _temp_at, tick, rules)  # perf-lint: allow dynamic_call (gs-sim is asked by name; one call a tick)
-	if temp_decayed.get_connections().is_empty():
-		return
-	for entity: int in took:
-		temp_decayed.emit(entity, took[entity])  # perf-lint: allow emit_in_loop one per entity whose bonus drained, only with a listener
-
-
-func _sim() -> Object:
-	if _native == null:
-		_native = GSEffectsNative.make(&"GSSimEffects")
-	return _native
+	if authoritative and _native != null:
+		_native.advance(self, tick)
 
 
 # --- Round and death ----------------------------------------------------------
