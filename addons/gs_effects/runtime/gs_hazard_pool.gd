@@ -23,14 +23,13 @@ var id_source: Callable = Callable()
 ## id -> {kind, at, radius, until, since, amount, owner, profile, grow, paid}
 var areas: Dictionary = {}
 
-const _NO_PAID: Dictionary = {}
 
 var _next_id: int = 1
 var _stood: Dictionary = {}
 var _slow: Dictionary = {}
-# Swapped with _stood/_slow each tick so tick() allocates nothing.
-var _stood_next: Dictionary = {}
-var _slow_next: Dictionary = {}
+# Both, as gs-sim takes them; it edits them in place.
+var _held: Array = [_stood, _slow]
+var _native: Object = null
 var _trails: Dictionary = {}
 
 
@@ -92,42 +91,20 @@ func slow_of(key: Variant) -> float:
 
 
 func tick(now: float, delta: float) -> void:
-	var stood_now := _stood_next
-	var slow_now := _slow_next
-	stood_now.clear()
-	slow_now.clear()
-
-	for id: int in areas.keys():
-		# A handler (a death ending the round) may have removed it since the keys were taken.
-		if not areas.has(id):
-			continue
-		var a: Dictionary = areas[id]
-
-		if float(a["until"]) <= now:
-			areas.erase(id)
+	if areas.is_empty() and _stood.is_empty():
+		return
+	if _native == null:
+		_native = GSEffectsNative.make(&"GSSimHazardPool")
+		if _native == null:
+			return
+	var said: Array = _native.tick(areas, _held, now, delta, occupants, victim_key)  # perf-lint: allow dynamic_call (gs-sim is asked by name; one call a tick)
+	for i in range(0, said.size(), 5):
+		var id: int = said[i]
+		if said[i + 2] < 0.0:
 			ended.emit(id)  # perf-lint: allow emit_in_loop one event per expired puddle
-			continue
-
-		if not occupants.is_valid():
-			continue
-
-		var p: GSHazardProfile = a["profile"]
-		var at: Vector3 = a["at"]
-		var full: float = float(a["amount"]) * p.amount_mult
-		var inside: Array = occupants.call(at, radius_at(id, now), p.reach)  # perf-lint: allow dynamic_call game-supplied hook
-
-		for victim: Variant in inside:
-			var key: Variant = _key(victim)
-			var stood: float = float(_stood.get(key, 0.0)) + delta
-			stood_now[key] = stood
-			slow_now[key] = minf(float(slow_now.get(key, 1.0)), p.slow_factor)
-			var rate := lerpf(p.dps_start, full, clampf(stood / p.ramp_seconds, 0.0, 1.0)) if p.ramp_seconds > 0.0 else full
-			_pay(a, victim, rate, delta, p)
-
-	_stood_next = _stood
-	_slow_next = _slow
-	_stood = stood_now
-	_slow = slow_now
+		# A handler (a death ending the round) may have removed the puddle since.
+		elif areas.has(id):
+			_deliver(said[i + 1], said[i + 2], said[i + 3], said[i + 4])
 
 
 ## Drops a puddle behind a moving [param owner] at [param pos] when it has gone [member GSHazardProfile.trail_spacing]
@@ -165,24 +142,6 @@ func describe() -> Dictionary:
 	return {"areas": areas.size(), "trails": _trails.size()}
 
 
-func _pay(a: Dictionary, victim: Variant, rate: float, delta: float, p: GSHazardProfile) -> void:
-	if p.tick_interval <= 0.0:
-		_deliver(victim, rate * delta, int(a["owner"]), p.kind)
-		return
-
-	# Payments are per puddle and victim in effect: the clock is the puddle's.
-	var key: Variant = _key(victim)
-	var paid: Dictionary = a.get("paid_by", _NO_PAID)
-	if paid.is_read_only():
-		paid = {}  # perf-lint: allow alloc once per puddle, on its first payment
-		a["paid_by"] = paid
-	var owed: float = float(paid.get(key, 0.0)) + delta
-	if owed >= p.tick_interval:
-		_deliver(victim, rate * owed, int(a["owner"]), p.kind)
-		owed = 0.0
-	paid[key] = owed
-
-
 func _deliver(victim: Variant, amount: float, owner: int, kind: StringName) -> void:
 	if damage_sink.is_valid():
 		damage_sink.call(victim, amount, owner, kind)  # perf-lint: allow dynamic_call game-supplied hook
@@ -206,10 +165,6 @@ func _oldest(kind: StringName, owner: int) -> int:
 			if best < 0 or float(a["since"]) < float((areas[best] as Dictionary)["since"]):
 				best = id
 	return best
-
-
-func _key(victim: Variant) -> Variant:
-	return victim_key.call(victim) if victim_key.is_valid() else victim  # perf-lint: allow dynamic_call game-supplied hook
 
 
 func _take_id() -> int:

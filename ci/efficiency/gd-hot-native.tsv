@@ -83,9 +83,7 @@ addons/gs_effects/runtime/gs_effect_manager.gd::state_of::hot_gdscript	5
 addons/gs_effects/runtime/gs_effect_manager.gd::temp_health::hot_gdscript	1
 addons/gs_effects/runtime/gs_hazard_pool.gd::_deliver::hot_gdscript	3
 addons/gs_effects/runtime/gs_hazard_pool.gd::_enforce_caps::hot_gdscript	6
-addons/gs_effects/runtime/gs_hazard_pool.gd::_key::hot_gdscript	1
 addons/gs_effects/runtime/gs_hazard_pool.gd::_oldest::hot_gdscript	7
-addons/gs_effects/runtime/gs_hazard_pool.gd::_pay::hot_gdscript	13
 addons/gs_effects/runtime/gs_hazard_pool.gd::_take_id::hot_gdscript	2
 addons/gs_effects/runtime/gs_hazard_pool.gd::add::hot_gdscript	9
 addons/gs_effects/runtime/gs_hazard_pool.gd::alpha_of::hot_gdscript	7

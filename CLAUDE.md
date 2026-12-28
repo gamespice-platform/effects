@@ -4,7 +4,7 @@ Status effects, incapacitation and temporary health. Burning, crits, invulnerabi
 
 Read the family [CLAUDE.md](../../CLAUDE.md) first.
 
-**The distributable is `addons/gs_effects/`.** It requires [GameSpice Core](../gs-core) and nothing else (`ln -s ../../gs-core/addons/gs_core addons/gs_core`, gitignored). It does not import gs-combat.
+**The distributable is `addons/gs_effects/`.** It requires [GameSpice Core](../gs-core) and nothing else (`ln -s ../../gs-core/addons/gs_core addons/gs_core`, gitignored). It does not import gs-combat. GameSpice Sim must be installed: the ticks of the manager and the hazard pool are Rust only.
 
 ## Read before
 

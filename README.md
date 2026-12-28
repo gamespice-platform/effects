@@ -10,7 +10,7 @@ It has two related systems: temporary health that decays (overheal, pills), and 
 
 ## Install / Getting started
 
-1. Copy `addons/gs_effects/` and `addons/gs_core/` into your project.
+1. Copy `addons/gs_effects/` and `addons/gs_core/` into your project. Install [GameSpice Sim](https://github.com/gamemann/gs-sim) too: effects, revives and hazards advance in it.
 2. Enable gs-effects in *Project > Project Settings > Plugins*.
 
 ```bash

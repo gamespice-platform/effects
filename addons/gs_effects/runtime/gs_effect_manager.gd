@@ -93,6 +93,8 @@ var _tick: int = 0
 const _NEVER := 0x7fffffffffffffff
 ## The first tick any instance expires or pulses on, at the latest: [method advance] walks nothing before it.
 var _next_due: int = _NEVER
+# GSSimEffects, made on the first tick with something to do.
+var _native: Object = null
 
 
 func _init() -> void:
@@ -569,7 +571,6 @@ func _within_revive_range(by: int, entity: int) -> GSResult:
 	return GSResult.fail(GSError.CODE_STATE, msg)
 
 
-## Per-tick form of [method _within_revive_range]: no result object, no message.
 func _in_revive_range(by: int, entity: int) -> bool:
 	var r := rules.downed_revive_radius
 	return r <= 0.0 or not position_fn.is_valid() or _revive_distance(by, entity) <= r
@@ -613,118 +614,104 @@ func advance(tick: int) -> void:
 		return
 
 	_advance_effects(tick)
-	_advance_downed(tick)
+	_advance_downed()
 	_advance_temp(tick)
 
 
+## Which effects are due is gs-sim's answer; what one does is told here, because a handler may take others off.
 func _advance_effects(tick: int) -> void:
 	if tick < _next_due:
 		return
-	# Noted again by every instance this pass leaves, and by whatever a handler below applies.
-	_next_due = _NEVER
-	for entity: Variant in _states.keys():
-		# A handler below may forget() an entity this pass has not reached.
-		var state: GSEffectState = _states.get(entity, null)
-		if state == null or state.is_empty():
-			continue
-
-		var dirty := false
-		for i in range(state.instances.size() - 1, -1, -1):
-			# A handler may have taken some off (on_death from a lethal pulse).
-			if i >= state.instances.size():
-				continue
-			var inst := state.instances[i]
-			if inst.is_expired(tick):
-				var id := inst.id()
-				state.instances.remove_at(i)
-				dirty = true
-				removed.emit(int(entity), id, &"expired")  # perf-lint: allow emit_in_loop one event per expired effect or pulse
-				continue
-
-			var def := inst.def
-			if def == null or not def.is_periodic():
-				_note_due(inst)
-				continue
-			if tick < inst.next_periodic:
-				_note_due(inst)
-				continue
-			inst.next_periodic = tick + maxi(def.tick_interval, 1)
-			_note_due(inst)
-
-			var n := float(maxi(inst.stacks, 1))
-			if def.damage_per_tick > 0.0:
-				damaged.emit(int(entity), def.damage_per_tick * n, def.damage_type, inst.source)  # perf-lint: allow emit_in_loop one per pulse
-			if def.heal_per_tick > 0.0:
-				healed.emit(int(entity), def.heal_per_tick * n, def.heal_overheals, inst.source)  # perf-lint: allow emit_in_loop one per pulse
-
-		if dirty:
-			_recompute(state)
-
-
-func _advance_downed(tick: int) -> void:
-	if not rules.downed_enabled:
+	var sim := _sim()
+	if sim == null:
 		return
-
-	for entity: Variant in _downed.keys():
-		var d: GSDowned = _downed.get(entity, null)
-		if d == null or not d.is_down():
+	var due: Array = sim.due(_states, tick)  # perf-lint: allow dynamic_call (gs-sim is asked by name; only on a due tick)
+	# Before the events: whatever a handler applies lowers it again.
+	_next_due = due[0]
+	var dirty: GSEffectState = null
+	for i in range(1, due.size(), 4):
+		var entity: int = due[i]
+		var state: GSEffectState = due[i + 1]
+		var inst: GSEffectInstance = due[i + 2]
+		if dirty != null and dirty != state:
+			_recompute(dirty)
+			dirty = null
+		# A handler may have taken it off (on_death from a lethal pulse) or forgotten the entity.
+		var at := state.instances.find(inst)
+		if at < 0 or _states.get(entity, null) != state:
 			continue
+		if due[i + 3]:
+			state.instances.remove_at(at)
+			dirty = state
+			removed.emit(entity, inst.id(), &"expired")  # perf-lint: allow emit_in_loop one event per expired effect
+		else:
+			_pulse(entity, inst)
+	if dirty != null:
+		_recompute(dirty)
 
-		if d.state == GSDowned.State.REVIVING:
-			# Re-tested every tick, not trusted: a reviver who died, walked away or went down must stop, and a game
-			# that only cancels from its death handler has one path to get wrong. Backwards: leave_revive() erases.
-			var hi := d.helpers.size() - 1
-			while hi >= 0:
-				var helper := d.helpers[hi]
-				if not _in_revive_range(helper, int(entity)) or is_down(helper):
-					leave_revive(int(entity), helper)
-				hi = mini(hi - 1, d.helpers.size() - 1)
-			var still := _in_revive_range(d.reviver, int(entity))
-			var reviver_down := is_down(d.reviver)
-			if (not still or reviver_down) and not d.helpers.is_empty():
-				# The reviver went, somebody else is still holding: they carry on.
-				leave_revive(int(entity), d.reviver)
-				still = true; reviver_down = false
-			if not still or reviver_down:
-				cancel_revive(int(entity), &"interrupted" if reviver_down else &"moved")
-			else:
-				d.progress += float(d.revivers) if rules.downed_revive_scales else 1.0
-				if d.progress >= float(rules.downed_revive_ticks):
-					var by := d.reviver
-					d.state = GSDowned.State.UP
-					d.progress = 0.0
-					d.clear_revivers()
-					d.health = 0.0
-					revived.emit(int(entity), by, rules.downed_revive_health)  # perf-lint: allow emit_in_loop one event per finished revive
-					continue
 
-		# Intended: the pool drains while a revive is under way too (this line is reached
-		# on the REVIVING path as well). A revive is a 5 s hold against a 90 s pool, so
-		# the drain costs a rescuer almost nothing, but it is what makes starting a revive
-		# in the last seconds a gamble, and since cancel_revive() throws progress away,
-		# pausing the pool would let anyone start, stop and retry for free. A revive that
-		# completes `continue`s above before reaching here, so it never bleeds on the
-		# tick it finishes. A game that wants a paused pool is a rules flag to add, not a
-		# reason to guess here.
-		d.health -= rules.downed_bleed_per_tick
-		if d.health <= 0.0:
-			var _res := _kill(d, &"bled_out")
+func _pulse(entity: int, inst: GSEffectInstance) -> void:
+	var def := inst.def
+	var n := float(maxi(inst.stacks, 1))
+	if def.damage_per_tick > 0.0:
+		damaged.emit(entity, def.damage_per_tick * n, def.damage_type, inst.source)
+	if def.heal_per_tick > 0.0:
+		healed.emit(entity, def.heal_per_tick * n, def.heal_overheals, inst.source)
 
-	var _unused := tick
+
+## Reach, progress and bleeding are gs-sim's; a change of who is reviving, a finished revive and a death are told here.
+func _advance_downed() -> void:
+	if not rules.downed_enabled or _downed.is_empty():
+		return
+	var sim := _sim()
+	if sim == null:
+		return
+	var said: PackedInt64Array = sim.downed(_downed, rules, position_fn)  # perf-lint: allow dynamic_call (gs-sim is asked by name; one call a tick)
+	for i in range(0, said.size(), 3):
+		_settle_downed(said[i], said[i + 1], said[i + 2])
+
+
+func _settle_downed(entity: int, event: int, by: int) -> void:
+	var d: GSDowned = _downed.get(entity, null)
+	# A handler of an earlier event may have forgotten them or stood them up.
+	if d == null or not d.is_down():
+		return
+	match event:
+		GSEffectsNative.LEAVE:
+			leave_revive(entity, by)
+		GSEffectsNative.MOVED:
+			cancel_revive(entity, &"moved")
+		GSEffectsNative.INTERRUPTED:
+			cancel_revive(entity, &"interrupted")
+		GSEffectsNative.REVIVED:
+			var reviver := d.reviver
+			d.state = GSDowned.State.UP
+			d.progress = 0.0
+			d.clear_revivers()
+			d.health = 0.0
+			revived.emit(entity, reviver, rules.downed_revive_health)
+		GSEffectsNative.DEAD:
+			if d.health <= 0.0:
+				var _res := _kill(d, &"bled_out")
 
 
 func _advance_temp(tick: int) -> void:
-	if rules.temp_decay_per_tick <= 0.0:
+	if rules.temp_decay_per_tick <= 0.0 or _temp.is_empty():
 		return
-	for entity: Variant in _temp.keys():
-		var have := float(_temp.get(entity, 0.0))
-		if have <= 0.0:
-			continue
-		if tick - int(_temp_at.get(entity, 0)) < rules.temp_grace_ticks:
-			continue
-		var take := minf(rules.temp_decay_per_tick, have)
-		_temp[entity] = have - take
-		temp_decayed.emit(int(entity), take)  # perf-lint: allow emit_in_loop one event per expired effect or pulse
+	var sim := _sim()
+	if sim == null:
+		return
+	var took: Dictionary = sim.temp(_temp, _temp_at, tick, rules)  # perf-lint: allow dynamic_call (gs-sim is asked by name; one call a tick)
+	if temp_decayed.get_connections().is_empty():
+		return
+	for entity: int in took:
+		temp_decayed.emit(entity, took[entity])  # perf-lint: allow emit_in_loop one per entity whose bonus drained, only with a listener
+
+
+func _sim() -> Object:
+	if _native == null:
+		_native = GSEffectsNative.make(&"GSSimEffects")
+	return _native
 
 
 # --- Round and death ----------------------------------------------------------
