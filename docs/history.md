@@ -1,3 +1,5 @@
+<p align="right"><a href="../README.md">← Back to README</a></p>
+
 # GameSpice Effects history
 
 Bugs found by running it, kept because each could come back. The live rule from each is in [design.md](design.md).
