@@ -28,18 +28,6 @@ var stacks: int = 1
 var applied_at: int = 0
 
 
-static func make(
-	p_def: GSEffectDef, tick: int, p_source: int = 0
-) -> GSEffectInstance:
-	var inst := GSEffectInstance.new()
-	inst.def = p_def
-	inst.source = p_source
-	inst.applied_at = tick
-	inst.expires_at = -1 if p_def.duration_ticks <= 0 else tick + p_def.duration_ticks
-	inst.next_periodic = tick + maxi(p_def.tick_interval, 1)
-	return inst
-
-
 func id() -> StringName:
 	return def.id if def != null else &""
 
@@ -66,41 +54,12 @@ func elapsed_fraction(tick: int) -> float:
 	)
 
 
-## Put the clock back to full.
-func refresh(tick: int) -> void:
-	applied_at = tick
-	if def != null and def.duration_ticks > 0:
-		expires_at = tick + def.duration_ticks
-
-
-## Add to what is left, up to the definition's ceiling.
-func extend(tick: int) -> void:
-	if def == null or def.duration_ticks <= 0:
-		return
-	if expires_at < 0:
-		expires_at = tick + def.duration_ticks
-		return
-	expires_at += def.duration_ticks
-	if def.max_duration_ticks > 0:
-		expires_at = mini(expires_at, tick + def.max_duration_ticks)
-
-
 func describe() -> Dictionary:
 	return {
 		"id": String(id()),
 		"source": source,
 		"expires_at": expires_at,
 		"stacks": stacks,
-	}
-
-
-func to_wire() -> Dictionary:
-	return {
-		"i": String(id()),
-		"s": source,
-		"e": expires_at,
-		"n": stacks,
-		"a": applied_at,
 	}
 
 

@@ -78,16 +78,6 @@ func has_tag(tag: String) -> bool:
 	return false
 
 
-## Whether a new effect with these tags would be refused.
-func is_immune_to(def: GSEffectDef) -> bool:
-	if def == null:
-		return false
-	for tag in def.tags:
-		if _immune.has(tag):
-			return true
-	return false
-
-
 # --- The aggregate ---------------------------------------------------------
 
 func damage_taken_scale() -> float:
@@ -141,44 +131,11 @@ func ignores_falloff() -> bool:
 ## reaches zero at two entries and then a third one is a movement bug with no visible
 ## cause.
 func recompute() -> void:
-	_damage_taken = 1.0
-	_damage_dealt = 1.0
-	_move_speed = 1.0
-	_jump = 1.0
-	_fire_rate = 1.0
-	_invulnerable = false
-	_no_attack = false
-	_no_move = false
-	_no_jump = false
-	_no_capture = false
-	_ignores_falloff = false
-	_immune.clear()
-
-	for inst in instances:
-		var def := inst.def
-		if def == null:
-			continue
-		var n := maxi(inst.stacks, 1)
-		_damage_taken *= pow(def.damage_taken_scale, n)
-		_damage_dealt *= pow(def.damage_dealt_scale, n)
-		_move_speed *= pow(def.move_speed_scale, n)
-		_jump *= pow(def.jump_scale, n)
-		_fire_rate *= pow(def.fire_rate_scale, n)
-		_invulnerable = _invulnerable or def.invulnerable
-		_no_attack = _no_attack or def.no_attack
-		_no_move = _no_move or def.no_move
-		_no_jump = _no_jump or def.no_jump
-		_no_capture = _no_capture or def.no_capture
-		_ignores_falloff = _ignores_falloff or def.ignores_falloff
-		for tag in def.immune_to:
-			_immune[tag] = true
+	GSSimEffects.recompute_state(self)
 
 
 func to_wire() -> Array:
-	var out: Array = []
-	for inst in instances:
-		out.append(inst.to_wire())
-	return out
+	return GSSimEffects.state_rows(self)
 
 
 ## Takes the rows of [method to_wire], each on its definition in [param defs]. The caller recomputes.

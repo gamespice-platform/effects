@@ -37,15 +37,7 @@ var _trails: Dictionary = {}
 ## is amount times [member GSHazardProfile.amount_mult]. Evicts the oldest puddle of the owner or kind first when a cap is full.
 func add(profile: GSHazardProfile, at: Vector3, now: float, owner: int = 0, amount: float = -1.0,
 		radius: float = -1.0, seconds: float = -1.0) -> int:
-	_enforce_caps(profile, owner)
-	var id := id_source.call() as int if id_source.is_valid() else _take_id()  # perf-lint: allow dynamic_call game-supplied hook
-	var r := radius if radius > 0.0 else profile.radius
-	var s := seconds if seconds > 0.0 else profile.seconds
-	areas[id] = {"kind": profile.kind, "at": at, "radius": r, "until": now + s, "since": now,
-		"amount": amount if amount >= 0.0 else profile.dps / maxf(profile.amount_mult, 0.0001), "owner": owner,
-		"profile": profile}
-	added.emit(id, profile.kind, at, r, s)
-	return id
+	return GSSimHazardPool.lay(self, profile, at, now, owner, amount, radius, seconds)
 
 
 ## Removes a puddle early.
@@ -56,11 +48,7 @@ func remove(id: int) -> void:
 
 ## Puddles of [param kind] now (every kind when empty).
 func count(kind: StringName = &"", owner: int = -1) -> int:
-	var n := 0
-	for a: Dictionary in areas.values():
-		if (kind == &"" or a["kind"] == kind) and (owner < 0 or int(a["owner"]) == owner):
-			n += 1
-	return n
+	return GSSimHazardPool.count_areas(areas, kind, owner)
 
 
 ## The puddle's radius at [param now]: it spreads rather than appearing whole.
@@ -102,18 +90,7 @@ func tick(now: float, delta: float) -> void:
 ## Drops a puddle behind a moving [param owner] at [param pos] when it has gone [member GSHazardProfile.trail_spacing]
 ## since the last one and [member GSHazardProfile.trail_interval] has passed. Returns the id, or 0 when none dropped.
 func trail(profile: GSHazardProfile, owner: int, pos: Vector3, now: float) -> int:
-	var t: Variant = _trails.get(owner)
-
-	if t == null:
-		_trails[owner] = {"pos": pos, "time": now}  # perf-lint: allow alloc once per trail owner
-	else:
-		var td: Dictionary = t
-		var moved: float = (td["pos"] as Vector3).distance_to(pos)
-		if moved < profile.trail_spacing or now - float(td["time"]) < profile.trail_interval:
-			return 0
-		td["pos"] = pos
-		td["time"] = now
-	return add(profile, pos, now, owner, -1.0, profile.trail_radius, profile.trail_seconds)
+	return GSSimHazardPool.drop_trail(self, profile, owner, pos, now)
 
 
 ## Forgets an owner's trail (it died or teleported), so the next step drops at once.
@@ -132,27 +109,3 @@ func clear() -> void:
 
 func describe() -> Dictionary:
 	return {"areas": areas.size(), "trails": _trails.size()}
-
-
-func _enforce_caps(profile: GSHazardProfile, owner: int) -> void:
-	if profile.max_per_owner > 0:
-		while count(profile.kind, owner) >= profile.max_per_owner:
-			remove(_oldest(profile.kind, owner))
-	if profile.global_cap > 0:
-		while count(profile.kind) >= profile.global_cap:
-			remove(_oldest(profile.kind, -1))
-
-
-func _oldest(kind: StringName, owner: int) -> int:
-	var best := -1
-	for id: int in areas:
-		var a: Dictionary = areas[id]
-		if a["kind"] == kind and (owner < 0 or int(a["owner"]) == owner):
-			if best < 0 or float(a["since"]) < float((areas[best] as Dictionary)["since"]):
-				best = id
-	return best
-
-
-func _take_id() -> int:
-	_next_id += 1
-	return _next_id - 1

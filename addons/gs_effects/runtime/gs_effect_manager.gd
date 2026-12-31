@@ -161,83 +161,47 @@ func has_definition(id: StringName) -> bool:
 ## per-entity cap and an unknown id are three very different problems that all look like
 ## "the burn did not apply".
 func apply(id: StringName, entity: int, source: int = 0) -> GSResult:
-	if not authoritative:
-		return GSResult.fail(
-			GSError.CODE_STATE,
-			"A mirroring effect manager does not apply effects; it is told about them."
-		)
-
-	var def: GSEffectDef = _defs.get(id, null)
-	if def == null:
-		return GSResult.fail(
-			GSError.CODE_INVALID, "No effect is defined as '%s'." % id
-		)
-
-	var state := state_of(entity)
-
-	if state.is_immune_to(def):
-		return GSResult.fail(
-			GSError.CODE_FORBIDDEN,
-			"Entity %d is immune to '%s'." % [entity, id]
-		)
-
-	# Curing happens before the cap is checked: an effect that cures fire and is refused
-	# for being the twenty-fifth would leave the fire burning, which is the opposite of
-	# what it was applied for.
-	for tag in def.cures:
-		_remove_tagged(state, tag, &"cured")
-
-	var existing := state.find(id, source if def.per_source else -1)
-	if existing != null:
-		if def.stacking == GSEffectDef.Stacking.IGNORE:
+	var put: Variant = GSSimEffects.apply_effect(self, id, entity, source)
+	if put is GSEffectInstance:
+		return GSResult.success(put)
+	match int(put):
+		GSSimEffects.MIRROR:
+			return GSResult.fail(
+				GSError.CODE_STATE,
+				"A mirroring effect manager does not apply effects; it is told about them."
+			)
+		GSSimEffects.IMMUNE:
+			return GSResult.fail(
+				GSError.CODE_FORBIDDEN,
+				"Entity %d is immune to '%s'." % [entity, id]
+			)
+		GSSimEffects.IGNORED:
 			return GSResult.fail(
 				GSError.CODE_STATE,
 				"'%s' is already on entity %d and does not reapply." % [id, entity]
 			)
-		_reapply(state, existing, def)
-		applied.emit(entity, id, source, existing.stacks)
-		return GSResult.success(existing)
-
-	if rules.max_per_entity > 0 and state.count() >= rules.max_per_entity:
-		return GSResult.fail(
-			GSError.CODE_QUOTA,
-			(
-				"Entity %d already carries %d effects. An effect applied by a weapon "
-				+ "is one applied as fast as that weapon fires."
-			) % [entity, state.count()]
-		)
-
-	var inst := GSEffectInstance.make(def, _tick, source)
-	state.instances.append(inst)
-	_note_due(inst)
-	_recompute(state)
-	applied.emit(entity, id, source, inst.stacks)
-	return GSResult.success(inst)
+		GSSimEffects.FULL:
+			return GSResult.fail(
+				GSError.CODE_QUOTA,
+				(
+					"Entity %d already carries %d effects. An effect applied by a weapon "
+					+ "is one applied as fast as that weapon fires."
+				) % [entity, state_of(entity).count()]
+			)
+	return GSResult.fail(
+		GSError.CODE_INVALID, "No effect is defined as '%s'." % id
+	)
 
 
 ## Take one off. [param source] of -1 removes every instance of it.
 func remove(id: StringName, entity: int, source: int = -1) -> GSResult:
-	var state: GSEffectState = _states.get(entity, null)
-	if state == null:
+	var taken := GSSimEffects.remove_effect(self, id, entity, source)
+	if taken < 0:
 		return GSResult.fail(GSError.CODE_INVALID, "Entity %d has none." % entity)
-
-	var taken := 0
-	for i in range(state.instances.size() - 1, -1, -1):
-		var inst := state.instances[i]
-		if inst.id() != id:
-			continue
-		if source >= 0 and inst.source != source:
-			continue
-		state.instances.remove_at(i)
-		taken += 1
-
 	if taken == 0:
 		return GSResult.fail(
 			GSError.CODE_STATE, "Entity %d does not have '%s'." % [entity, id]
 		)
-
-	_recompute(state)
-	removed.emit(entity, id, &"removed")
 	return GSResult.success(taken)
 
 
@@ -246,22 +210,7 @@ func remove_tagged(entity: int, tag: String) -> int:
 	var state: GSEffectState = _states.get(entity, null)
 	if state == null:
 		return 0
-	return _remove_tagged(state, tag, &"cured")
-
-
-func _remove_tagged(state: GSEffectState, tag: String, reason: StringName) -> int:
-	var taken := 0
-	for i in range(state.instances.size() - 1, -1, -1):
-		var inst := state.instances[i]
-		if inst.def == null or not inst.def.has_tag(tag):
-			continue
-		var id := inst.id()
-		state.instances.remove_at(i)
-		taken += 1
-		removed.emit(state.entity, id, reason)  # perf-lint: allow emit_in_loop one event per removed effect
-	if taken > 0:
-		_recompute(state)
-	return taken
+	return GSSimEffects.remove_tagged(self, state, tag, &"cured")
 
 
 ## Everything an entity has. Created on demand, so a caller never gets a null.
@@ -289,30 +238,8 @@ func forget(entity: int) -> void:
 		scales_changed.emit(entity)
 
 
-## [param def] again on an entity that carries it: longer, fresh, or one stack more.
-func _reapply(state: GSEffectState, inst: GSEffectInstance, def: GSEffectDef) -> void:
-	var grows := def.stacking == GSEffectDef.Stacking.STACK and rules.allow_stacking and inst.stacks < def.max_stacks
-	if def.stacking == GSEffectDef.Stacking.EXTEND:
-		inst.extend(_tick)
-	else:
-		inst.refresh(_tick)
-	_note_due(inst)
-	if grows:
-		inst.stacks += 1
-		_recompute(state)
-
-
 func _recompute(state: GSEffectState) -> void:
-	state.recompute()
-	scales_changed.emit(state.entity)
-
-
-## Keeps [member _next_due] at or before the tick [param inst] next expires or pulses on.
-func _note_due(inst: GSEffectInstance) -> void:
-	if inst.expires_at >= 0:
-		_next_due = mini(_next_due, inst.expires_at)
-	if inst.def != null and inst.def.is_periodic():
-		_next_due = mini(_next_due, inst.next_periodic)
+	GSSimEffects.recompute(self, state)
 
 
 # --- The aggregate, for a game to ask -------------------------------------
@@ -624,14 +551,7 @@ func advance(tick: int) -> void:
 func on_death(entity: int) -> void:
 	var state: GSEffectState = _states.get(entity, null)
 	if state != null:
-		for i in range(state.instances.size() - 1, -1, -1):
-			var inst := state.instances[i]
-			if inst.def != null and not inst.def.clear_on_death:
-				continue
-			var id := inst.id()
-			state.instances.remove_at(i)
-			removed.emit(entity, id, &"died")
-		_recompute(state)
+		GSSimEffects.clear_marked(self, state, "clear_on_death", &"died")
 	clear_temp(entity)
 	_drop_reviver(entity)
 
@@ -650,15 +570,7 @@ func on_death(entity: int) -> void:
 ## A round ended or began. Clears what says it should be cleared, everywhere.
 func on_round_reset() -> void:
 	for entity: Variant in _states.keys():
-		var state: GSEffectState = _states[entity]
-		for i in range(state.instances.size() - 1, -1, -1):
-			var inst := state.instances[i]
-			if inst.def != null and not inst.def.clear_on_round:
-				continue
-			var id := inst.id()
-			state.instances.remove_at(i)
-			removed.emit(int(entity), id, &"round")
-		_recompute(state)
+		GSSimEffects.clear_marked(self, _states[entity], "clear_on_round", &"round")
 	for entity: Variant in _downed.keys():
 		var d: GSDowned = _downed[entity]
 		d.state = GSDowned.State.UP
@@ -697,8 +609,7 @@ func apply_wire(w: Dictionary) -> void:
 
 	var state := state_of(entity)
 	state.apply_wire(w.get("fx", []) as Array, _defs)
-	for inst in state.instances:
-		_note_due(inst)
+	GSSimEffects.note_state(self, state)
 	_recompute(state)
 
 	var packed: Dictionary = w.get("dn", {})
