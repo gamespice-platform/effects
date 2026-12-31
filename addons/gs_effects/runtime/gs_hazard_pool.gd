@@ -95,16 +95,8 @@ func tick(now: float, delta: float) -> void:
 		return
 	if _native == null:
 		_native = GSEffectsNative.make(&"GSSimHazardPool")
-		if _native == null:
-			return
-	var said: Array = _native.tick(areas, _held, now, delta, occupants, victim_key)  # perf-lint: allow dynamic_call (gs-sim is asked by name; one call a tick)
-	for i in range(0, said.size(), 5):
-		var id: int = said[i]
-		if said[i + 2] < 0.0:
-			ended.emit(id)  # perf-lint: allow emit_in_loop one event per expired puddle
-		# A handler (a death ending the round) may have removed the puddle since.
-		elif areas.has(id):
-			_deliver(said[i + 1], said[i + 2], said[i + 3], said[i + 4])
+	if _native != null:
+		_native.call(&"advance", self, now, delta)  # perf-lint: allow dynamic_call native entry for standalone callers
 
 
 ## Drops a puddle behind a moving [param owner] at [param pos] when it has gone [member GSHazardProfile.trail_spacing]
@@ -140,12 +132,6 @@ func clear() -> void:
 
 func describe() -> Dictionary:
 	return {"areas": areas.size(), "trails": _trails.size()}
-
-
-func _deliver(victim: Variant, amount: float, owner: int, kind: StringName) -> void:
-	if damage_sink.is_valid():
-		damage_sink.call(victim, amount, owner, kind)  # perf-lint: allow dynamic_call game-supplied hook
-	damaged.emit(victim, amount, owner, kind)
 
 
 func _enforce_caps(profile: GSHazardProfile, owner: int) -> void:
