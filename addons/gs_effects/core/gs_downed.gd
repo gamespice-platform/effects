@@ -41,6 +41,7 @@ var helpers: Array[int] = []
 
 
 ## Nobody reviving: the reviver, the helpers and the count, together.
+# hot-script: rules runs when its definition is built or on an event. Per-tick work here: WRITE IT IN RUST.
 func clear_revivers() -> void:
 	reviver = 0
 	helpers.clear()
