@@ -194,6 +194,7 @@ func apply(id: StringName, entity: int, source: int = 0) -> GSResult:
 
 
 ## Take one off. [param source] of -1 removes every instance of it.
+# hot-script: hook asked by gs-sim only where a game overrides it. Per-tick work here: WRITE IT IN RUST.
 func remove(id: StringName, entity: int, source: int = -1) -> GSResult:
 	var taken := GSSimEffects.remove_effect(self, id, entity, source)
 	if taken < 0:
