@@ -469,9 +469,9 @@ func begin_revive(entity: int, by: int) -> GSResult:
 		return GSResult.fail(
 			GSError.CODE_FORBIDDEN, "Nobody picks themselves up."
 		)
-	if is_down(by):
+	if _downed.has(by) and _downed[by].state != GSDowned.State.UP:
 		return GSResult.fail(
-			GSError.CODE_STATE, "Entity %d is down and cannot revive anybody." % by
+			GSError.CODE_STATE, "Entity %d is down or dead and cannot revive anybody." % by
 		)
 	if allies_fn.is_valid() and not bool(allies_fn.call(by, entity)):
 		return GSResult.fail(

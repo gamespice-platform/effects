@@ -13,7 +13,7 @@ extends "selftest/effects_checks_late.gd"
 ## [/codeblock]
 
 const SECTIONS := 16
-const CHECKS := 160
+const CHECKS := 162
 
 
 func _ready() -> void:
@@ -36,6 +36,7 @@ func _run() -> void:
 	_test_reentrancy()
 	_test_downed()
 	_test_revive()
+	_test_dead_reviver()
 	_test_temp_health()
 	_test_wire_and_mirror()
 	_test_stack_scale()

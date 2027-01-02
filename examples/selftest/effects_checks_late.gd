@@ -475,3 +475,14 @@ func _check(condition: bool, what: String) -> void:
 
 func _line(text: String) -> void:
 	print(text)
+
+
+func _test_dead_reviver() -> void:
+	var m := _manager(true)
+	m.rules.downed_max_incaps = 1
+	var _down := m.report_zero_health(1)
+	for _i in 2:
+		var _dead := m.report_zero_health(2)
+	_check(m.downed_state(2).is_dead(), "the would-be reviver is dead")
+	_check(not m.begin_revive(1, 2).ok, "and a dead player picks nobody up")
+	m.queue_free()
